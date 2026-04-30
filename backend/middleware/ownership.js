@@ -20,5 +20,22 @@ export const isPlaylistOwner = async (req, res, next) => {
  * until then, leaving this empty is intentional—see docs/SHARE_SYSTEM.md.
  */
 export const isPlaylistSharedWithUser = async (req, res, next) => {
-  // TODO: Implement this (student / course extension)
+  const playlist = await Playlist.findById(req.params.id);
+
+  if(!playlist) {
+    return res.status(404).json({ error: 'Playlist not found'});
+  }
+
+  const isOwner = playlist.user && playlist.user.equals(req.user._id);
+
+  const isSharedWithUser = playlist.sharedWith?.some((userId) =>
+    userId.equals(req.user._id)
+  );
+
+  if (!isOwner && !isSharedWithUser) {
+    return res.status(403).json({ error: 'Noth authorized to view this playlist' });
+  }
+
+  req.playlist = playlist;
+  next();
 };

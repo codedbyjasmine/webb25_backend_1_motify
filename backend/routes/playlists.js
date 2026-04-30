@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import Playlist from '../models/Playlist.js';
 import { requireAuth } from '../middleware/auth.js';
-import { isPlaylistOwner } from '../middleware/ownership.js';
+import { isPlaylistOwner, isPlaylistSharedWithUser } from '../middleware/ownership.js';
+import User from '../models/User.js';
 
 const router = Router();
 
@@ -103,10 +104,73 @@ router.delete('/my/:id', requireAuth, isPlaylistOwner, async (req, res) => {
   }
 });
 
-/**
- * Get a publicly accessible playlist by ID (user must be null on the document).
- * Must be registered after /my so /my is not interpreted as an id.
- */
+router.post('/my/:id/share', requireAuth, isPlaylistOwner, async (req, res) => {
+  try {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ error: 'Email is required'});
+    }
+
+    const userToShareWith = await User.findOne({ email: email.toLowerCase().trim()});
+
+    if (!userToShareWith) {
+      return res.status(404).json({ error: 'User not found'});
+    }
+
+    if (userToShareWith._id.equals(req.user._id)) {
+      return res.status(400).json({ error: 'You cannot share a playlist with yourself'});
+    }
+
+    const alreadyShared = req.playlist.sharedWith?.some((userId) =>
+    userId.equals(userToShareWith._id)
+    );
+
+    if (!alreadyShared) {
+      req.playlist.sharedWith.push(userToShareWith._id);
+      await req.playlist.save();
+    }
+
+    await req.playlist.populate('songs', 'title artist durationSeconds');
+    await req.playlist.populate('user', 'email');
+    await req.playlist.populate('sharedWith', 'email');
+
+    res.json({
+      message: 'Playlist shared successfully',
+      playlist: req.playlist,
+    });
+  } catch (err) {
+    console.error('Share playlist failed:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/shared-with-me', requireAuth, async (req, res) => {
+  try {
+    const playlists = await Playlist.find({
+      sharedWith: req.user._id,
+    })
+      .populate('songs', 'title artist durationSeconds')
+      .populate('user', 'email');
+
+    res.json(playlists);
+  } catch (err) {
+    console.error('Get shared playlists failed:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('shared-with-me/:id', requireAuth, isPlaylistSharedWithUser, async (req, res) => {
+  try {
+    await req.playlist.populate('songs', 'title artist durationSeconds');
+    await req.playlist.populate('user', 'email');
+
+    res.json(req.playlist);
+  } catch (err) {
+    console.error('Get shared playlist by ID failed:', err.message);
+    res.status(500).json({ error: err.message });
+  }});
+
 router.get('/:id', async (req, res) => {
   if(req.params.id.startsWith('shared-with-') || req.params.id.startsWith('my/')) {
     return res.status(404).json({ error: 'Endpoint not implemented correctly' });
